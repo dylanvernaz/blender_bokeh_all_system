@@ -72,7 +72,8 @@ class BlenderCamera {
   float aspect_override = 0.0f;
 
   float aperture_ratio = 1.0f;
-  float aperture_catseye = 0.0f;
+  float catseye_amount = 0.0f;
+  float edge_bias = 0.0f;
 
   PanoramaType panorama_type = PANORAMA_EQUIRECTANGULAR;
   float fisheye_fov = M_PI_F;
@@ -307,7 +308,8 @@ static void blender_camera_from_object(BlenderCamera *bcam,
       bcam->aperturerotation = b_camera.dof.aperture_rotation;
       bcam->focaldistance = blender_camera_focal_distance(b_engine, b_ob, b_camera, bcam);
       bcam->aperture_ratio = b_camera.dof.aperture_ratio;
-      bcam->aperture_catseye = b_camera.dof.aperture_catseye;
+      bcam->catseye_amount = b_camera.dof.catseye_amount;
+      bcam->edge_bias = b_camera.dof.edge_bias;
     }
     else {
       /* DOF is turned of for the camera. */
@@ -316,7 +318,8 @@ static void blender_camera_from_object(BlenderCamera *bcam,
       bcam->aperturerotation = 0.0f;
       bcam->focaldistance = 0.0f;
       bcam->aperture_ratio = 1.0f;
-      bcam->aperture_catseye = 0.0f;
+      bcam->catseye_amount = 0.0f;
+      bcam->edge_bias = 0.0f;
     }
 
     if (is_viewport_stereo3d_active(b_render, b_v3d, b_rv3d)) {
@@ -699,8 +702,9 @@ static void blender_camera_sync(Camera *cam,
   /* anamorphic lens bokeh */
   cam->set_aperture_ratio(bcam->aperture_ratio);
 
-  /* optical vignetting (cat's eye bokeh) */
-  cam->set_aperture_catseye(bcam->aperture_catseye);
+  /* optical bokeh (cat's eye vignetting & spherical aberration edge bias) */
+  cam->set_catseye_amount(bcam->catseye_amount);
+  cam->set_edge_bias(bcam->edge_bias);
 
   /* perspective */
   cam->set_fov(2.0f * atanf((0.5f * sensor_size) / bcam->lens / aspectratio));

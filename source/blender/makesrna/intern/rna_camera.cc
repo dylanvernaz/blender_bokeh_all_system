@@ -672,12 +672,20 @@ static void rna_def_camera_dof_settings_data(BlenderRNA *brna)
       .step(0.1)
       .update(NC_OBJECT | ND_DRAW, "rna_Camera_dof_update");
 
-  srna.add_float("aperture_catseye", PROP_FACTOR)
+  srna.add_float("catseye_amount", PROP_FACTOR)
       .label("Cat's Eye")
       .description(
-          "Optical vignetting factor simulating lens barrel clipping (cat's eye bokeh) "
-          "toward the edges of the frame")
+          "Optical vignetting factor simulating progressive lens barrel clipping (cat's eye "
+          "bokeh) from the center toward the edges of the frame")
       .range(0.0f, 1.0f)
+      .update(NC_OBJECT | ND_DRAW, "rna_Camera_dof_update");
+
+  srna.add_float("edge_bias", PROP_FACTOR)
+      .label("Edge Bias")
+      .description(
+          "Aperture energy distribution bias: negative values give a smooth creamy center "
+          "(apodization), positive values emphasize the outer rim (spherical aberration)")
+      .range(-1.0f, 1.0f)
       .update(NC_OBJECT | ND_DRAW, "rna_Camera_dof_update");
 
   RNA_define_lib_overridable(false);

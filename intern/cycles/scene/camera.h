@@ -113,8 +113,9 @@ class Camera : public Node {
   /* anamorphic lens bokeh */
   NODE_SOCKET_API(float, aperture_ratio)
 
-  /* optical vignetting (cat's eye bokeh) */
-  NODE_SOCKET_API(float, aperture_catseye)
+  /* optical bokeh (cat's eye vignetting & spherical aberration edge bias) */
+  NODE_SOCKET_API(float, catseye_amount)
+  NODE_SOCKET_API(float, edge_bias)
 
   /* sensor */
   NODE_SOCKET_API(float, sensorwidth)

@@ -1220,11 +1220,10 @@ struct KernelCamera {
   float shuttertime;
   int num_motion_steps, have_perspective_motion;
 
-  /* optical vignetting (cat's eye bokeh) */
-  float aperture_catseye;
-  float aperture_catseye_inv_radius;
-
-  int pad1;
+  /* optical bokeh (cat's eye vignetting & spherical aberration edge bias) */
+  float catseye_amount;
+  float catseye_inv_radius;
+  float edge_bias;
 
   /* panorama */
   int panorama_type;

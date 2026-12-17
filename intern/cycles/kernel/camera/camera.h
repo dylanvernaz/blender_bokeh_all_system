@@ -19,16 +19,62 @@ CCL_NAMESPACE_BEGIN
 
 /* Perspective Camera */
 
+/* Remap uniform squared radius u in [0, 1] via inverse CDF of radial density f(r) ~ exp(beta * r^2)
+ * with beta = 6 * edge_bias:
+ * - edge_bias < 0: truncated 2D Gaussian apodization (smooth creamy center, feathered edge)
+ * - edge_bias == 0: uniform disk / polygon
+ * - edge_bias > 0: bright outer rim (spherical aberration / soap-bubble bokeh) */
+ccl_device_inline float camera_aperture_edge_bias_radius_sq(const float u,
+                                                            const float edge_bias)
+{
+  const float beta = 6.0f * edge_bias;
+  if (fabsf(beta) <= 1e-4f) {
+    return u;
+  }
+  const float eb = expf(beta);
+  const float arg = max(1.0f + u * (eb - 1.0f), 1e-30f);
+  return clamp(logf(arg) / beta, 0.0f, 1.0f);
+}
+
 ccl_device float2 camera_sample_aperture_base(ccl_constant KernelCamera *cam, const float2 rand)
 {
   const float blades = cam->blades;
+  const float edge_bias = cam->edge_bias;
+
   if (blades == 0.0f) {
     /* sample disk */
-    return sample_uniform_disk(rand);
+    float2 bokeh = sample_uniform_disk(rand);
+    if (edge_bias != 0.0f) {
+      const float s = len_squared(bokeh);
+      if (s > 1e-12f) {
+        const float s_new = camera_aperture_edge_bias_radius_sq(clamp(s, 0.0f, 1.0f), edge_bias);
+        bokeh *= sqrtf(s_new / s);
+      }
+    }
+    return bokeh;
   }
+
   /* sample polygon */
   const float rotation = cam->bladesrotation;
-  return regular_polygon_sample(blades, rotation, rand);
+  if (edge_bias == 0.0f) {
+    return regular_polygon_sample(blades, rotation, rand);
+  }
+
+  /* Sample sector directly in (squared radial fraction, edge fraction) coordinates so
+   * edge_bias shapes radial energy parallel to the straight aperture blades. */
+  const float corner = floorf(rand.x * blades);
+  const float u = clamp(rand.x * blades - corner, 0.0f, 1.0f);
+  const float s_new = camera_aperture_edge_bias_radius_sq(u, edge_bias);
+  const float r = sqrtf(s_new);
+
+  const float angle = M_PI_F / blades;
+  const float2 p = make_float2(r * cosf(angle), r * (2.0f * rand.y - 1.0f) * sinf(angle));
+
+  const float rot = rotation + corner * 2.0f * angle;
+  const float cr = cosf(rot);
+  const float sr = sinf(rot);
+
+  return make_float2(cr * p.x - sr * p.y, sr * p.x + cr * p.y);
 }
 
 ccl_device float2 camera_sample_aperture(ccl_constant KernelCamera *cam, const float2 rand)
@@ -53,7 +99,7 @@ ccl_device float2 camera_sample_aperture_catseye(ccl_constant KernelCamera *cam,
   float2 bokeh = camera_sample_aperture_base(cam, rand);
   float weight = 1.0f;
 
-  const float catseye = cam->aperture_catseye;
+  const float catseye = cam->catseye_amount;
   if (catseye > 0.0f) {
     const float r_img = len(sensor_uv);
     /* Clamp half-separation h strictly below 1 so the pupil remains valid even outside the
@@ -122,10 +168,10 @@ ccl_device Spectrum camera_sample_perspective(KernelGlobals kg,
 
   if (aperturesize > 0.0f) {
     /* sample point on aperture */
-    const float2 sensor_uv = (kernel_data.cam.aperture_catseye_inv_radius > 0.0f &&
+    const float2 sensor_uv = (kernel_data.cam.catseye_inv_radius > 0.0f &&
                               fabsf(D.z) > 1e-6f) ?
                                  make_float2(D.x, D.y) *
-                                     (kernel_data.cam.aperture_catseye_inv_radius / D.z) :
+                                     (kernel_data.cam.catseye_inv_radius / D.z) :
                                  zero_float2();
     const float2 lens_uv =
         camera_sample_aperture_catseye(&kernel_data.cam, rand_lens, sensor_uv, &throughput) *
@@ -245,7 +291,7 @@ ccl_device Spectrum camera_sample_orthographic(KernelGlobals kg,
   if (aperturesize > 0.0f) {
     /* sample point on aperture */
     const float2 sensor_uv = make_float2(Pcamera.x, Pcamera.y) *
-                             kernel_data.cam.aperture_catseye_inv_radius;
+                             kernel_data.cam.catseye_inv_radius;
     const float2 lens_uv =
         camera_sample_aperture_catseye(&kernel_data.cam, rand_lens, sensor_uv, &throughput) *
         aperturesize;
