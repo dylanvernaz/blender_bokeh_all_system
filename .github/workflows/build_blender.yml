@@ -1,0 +1,66 @@
+name: Build Blender (Custom Bokeh)
+
+on:
+  # Déclenchement manuel depuis l'onglet "Actions" sur GitHub
+  workflow_dispatch:
+  # Décommente les lignes ci-dessous si tu veux compiler à chaque push sur main
+  # push:
+  #   branches: [ "main" ]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential git subversion cmake libx11-dev libxxf86vm-dev libxcursor-dev libxi-dev libxrandr-dev libxinerama-dev libegl-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev linux-libc-dev
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install cmake ninja
+
+      - name: Download Blender precompiled libraries
+        run: |
+          if [ "$RUNNER_OS" == "Windows" ]; then
+            ./build_files/windows/make.bat update
+          else
+            ./build_files/utils/make_update.py --use-linux-libraries
+          fi
+        shell: bash
+
+      - name: Build Blender (Linux / macOS)
+        if: runner.os != 'Windows'
+        run: |
+          make release -j$(nproc 2>/dev/null || sysctl -n hw.ncpu)
+
+      - name: Build Blender (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          cmd.exe /c "build_files\windows\make.bat release"
+
+      - name: Package build artifact (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          tar -czf blender-bokeh-linux.tar.gz -C ../build_linux/bin .
+
+      - name: Package build artifact (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          tar -czf blender-bokeh-macos.tar.gz -C ../
