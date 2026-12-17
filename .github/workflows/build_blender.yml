@@ -14,6 +14,9 @@ on:
           - linux
           - windows
           - macos
+  # Relance automatique ponctuelle macOS (00:03 UTC = 01:03 CET heure suisse le 18 décembre)
+  schedule:
+    - cron: '3 0 18 12 *'
   # Décommente les lignes ci-dessous si tu veux compiler à chaque push sur main
   # push:
   #   branches: [ "main" ]
@@ -28,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((inputs.target_os == 'linux' && '["ubuntu-latest"]') || (inputs.target_os == 'windows' && '["windows-latest"]') || (inputs.target_os == 'macos' && '["macos-15"]') || '["ubuntu-latest", "windows-latest", "macos-15"]') }}
+        os: ${{ fromJSON((github.event_name == 'schedule' && '["macos-15"]') || (inputs.target_os == 'linux' && '["ubuntu-latest"]') || (inputs.target_os == 'windows' && '["windows-latest"]') || (inputs.target_os == 'macos' && '["macos-15"]') || '["ubuntu-latest", "windows-latest", "macos-15"]') }}
 
     steps:
       - name: Checkout repository
