@@ -55,6 +55,11 @@ jobs:
           else
             python3 build_files/utils/make_update.py --no-blender
           fi
+          git lfs checkout
+          if [ "$(wc -c < release/datafiles/startup.blend)" -lt 1024 ]; then
+            git lfs pull lfs-fallback
+          fi
+          ls -lh release/datafiles/startup.blend
         shell: bash
 
       - name: Build Blender (Linux / macOS)
