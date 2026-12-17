@@ -25,35 +25,47 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Free disk space (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+
       - name: Install dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential git subversion cmake libx11-dev libxxf86vm-dev libxcursor-dev libxi-dev libxrandr-dev libxinerama-dev libegl-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev linux-libc-dev
+          sudo apt-get install -y build-essential git git-lfs subversion cmake ninja-build libx11-dev libxxf86vm-dev libxcursor-dev libxi-dev libxrandr-dev libxinerama-dev libegl-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev linux-libc-dev
 
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install cmake ninja
+          brew install cmake ninja git-lfs
+
+      - name: Install dependencies (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          choco install -y ninja
+        shell: bash
 
       - name: Download Blender precompiled libraries
         run: |
           if [ "$RUNNER_OS" == "Windows" ]; then
-            ./build_files/windows/make.bat update
+            python build_files/utils/make_update.py --no-blender
           else
-            ./build_files/utils/make_update.py --use-linux-libraries
+            python3 build_files/utils/make_update.py --no-blender
           fi
         shell: bash
 
       - name: Build Blender (Linux / macOS)
         if: runner.os != 'Windows'
         run: |
-          make release -j$(nproc 2>/dev/null || sysctl -n hw.ncpu)
+          make ninja
 
       - name: Build Blender (Windows)
         if: runner.os == 'Windows'
         run: |
-          cmd.exe /c "build_files\windows\make.bat release"
+          cmd.exe /c "make.bat builddir build_windows ninja"
 
       - name: Package build artifact (Linux)
         if: runner.os == 'Linux'
@@ -63,4 +75,25 @@ jobs:
       - name: Package build artifact (macOS)
         if: runner.os == 'macOS'
         run: |
-          tar -czf blender-bokeh-macos.tar.gz -C ../
+          tar -czf blender-bokeh-macos.tar.gz -C ../build_darwin/bin Blender.app
+
+      - name: Package build artifact (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          if [ -d "../build_windows/bin/Release" ]; then
+            tar -a -cf blender-bokeh-windows.zip -C ../build_windows/bin/Release .
+          else
+            tar -a -cf blender-bokeh-windows.zip -C ../build_windows/bin .
+          fi
+        shell: bash
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: blender-bokeh-${{ matrix.os }}
+          path: |
+            blender-bokeh-linux.tar.gz
+            blender-bokeh-macos.tar.gz
+            blender-bokeh-windows.zip
+          if-no-files-found: error
+          retention-days: 7
