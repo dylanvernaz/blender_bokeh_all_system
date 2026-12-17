@@ -1269,6 +1269,7 @@ class CYCLES_CAMERA_PT_dof_aperture(CyclesButtonsPanel, Panel):
         col.prop(dof, "aperture_blades")
         col.prop(dof, "aperture_rotation")
         col.prop(dof, "aperture_ratio")
+        col.prop(dof, "aperture_catseye")
 
 
 class CYCLES_CAMERA_PT_lens_custom_parameters(CyclesButtonsPanel, Panel):

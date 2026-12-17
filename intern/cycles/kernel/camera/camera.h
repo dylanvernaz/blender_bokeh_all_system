@@ -19,24 +19,69 @@ CCL_NAMESPACE_BEGIN
 
 /* Perspective Camera */
 
-ccl_device float2 camera_sample_aperture(ccl_constant KernelCamera *cam, const float2 rand)
+ccl_device float2 camera_sample_aperture_base(ccl_constant KernelCamera *cam, const float2 rand)
 {
   const float blades = cam->blades;
-  float2 bokeh;
-
   if (blades == 0.0f) {
     /* sample disk */
-    bokeh = sample_uniform_disk(rand);
+    return sample_uniform_disk(rand);
   }
-  else {
-    /* sample polygon */
-    const float rotation = cam->bladesrotation;
-    bokeh = regular_polygon_sample(blades, rotation, rand);
+  /* sample polygon */
+  const float rotation = cam->bladesrotation;
+  return regular_polygon_sample(blades, rotation, rand);
+}
+
+ccl_device float2 camera_sample_aperture(ccl_constant KernelCamera *cam, const float2 rand)
+{
+  float2 bokeh = camera_sample_aperture_base(cam, rand);
+
+  /* anamorphic lens bokeh */
+  bokeh.x *= cam->inv_aperture_ratio;
+
+  return bokeh;
+}
+
+/* Sample aperture with optional optical vignetting (cat's eye bokeh).
+ * Models off-axis clipping of the unit aperture pupil by a shifted lens barrel circle
+ * (vesica piscis) via a singularity-free bijective warp with exact analytical Jacobian weight,
+ * preserving uniform bokeh brightness and smooth corner vignetting without rejecting rays. */
+ccl_device float2 camera_sample_aperture_catseye(ccl_constant KernelCamera *cam,
+                                                 const float2 rand,
+                                                 const float2 sensor_uv,
+                                                 ccl_private float *r_weight)
+{
+  float2 bokeh = camera_sample_aperture_base(cam, rand);
+  float weight = 1.0f;
+
+  const float catseye = cam->aperture_catseye;
+  if (catseye > 0.0f) {
+    const float r_img = len(sensor_uv);
+    /* Clamp half-separation h strictly below 1 so the pupil remains valid even outside the
+     * camera frame (e.g., viewport passepartout). */
+    const float h = min(catseye * r_img, 0.95f);
+    if (h > 1e-5f && r_img > 1e-6f) {
+      const float2 radial_dir = sensor_uv / r_img;
+      const float2 tangent_dir = make_float2(-radial_dir.y, radial_dir.x);
+
+      const float pu = dot(bokeh, radial_dir);
+      const float pv = clamp(dot(bokeh, tangent_dir), -1.0f, 1.0f);
+
+      const float one_minus_h2 = 1.0f - h * h;
+      const float s = sqrtf(one_minus_h2);
+      const float v = pv * s;
+      const float denom = safe_sqrtf(1.0f - v * v) + h;
+      const float scale_u = (one_minus_h2 * safe_sqrtf(1.0f - pv * pv)) / denom;
+      const float u = pu * scale_u + h;
+
+      bokeh = u * radial_dir + v * tangent_dir;
+      weight = s * scale_u;
+    }
   }
 
   /* anamorphic lens bokeh */
   bokeh.x *= cam->inv_aperture_ratio;
 
+  *r_weight = weight;
   return bokeh;
 }
 
@@ -70,13 +115,21 @@ ccl_device Spectrum camera_sample_perspective(KernelGlobals kg,
 
   float3 P = zero_float3();
   float3 D = Pcamera;
+  float throughput = 1.0f;
 
   /* modify ray for depth of field */
   const float aperturesize = kernel_data.cam.aperturesize;
 
   if (aperturesize > 0.0f) {
     /* sample point on aperture */
-    const float2 lens_uv = camera_sample_aperture(&kernel_data.cam, rand_lens) * aperturesize;
+    const float2 sensor_uv = (kernel_data.cam.aperture_catseye_inv_radius > 0.0f &&
+                              fabsf(D.z) > 1e-6f) ?
+                                 make_float2(D.x, D.y) *
+                                     (kernel_data.cam.aperture_catseye_inv_radius / D.z) :
+                                 zero_float2();
+    const float2 lens_uv =
+        camera_sample_aperture_catseye(&kernel_data.cam, rand_lens, sensor_uv, &throughput) *
+        aperturesize;
 
     /* compute point on plane of focus */
     const float ft = kernel_data.cam.focaldistance / D.z;
@@ -169,7 +222,7 @@ ccl_device Spectrum camera_sample_perspective(KernelGlobals kg,
   ray->tmin = 0.0f;
   ray->tmax = kernel_data.cam.cliplength * z_inv;
 
-  return one_spectrum();
+  return make_spectrum(throughput);
 }
 
 /* Orthographic Camera */
@@ -184,13 +237,18 @@ ccl_device Spectrum camera_sample_orthographic(KernelGlobals kg,
 
   float3 P;
   float3 D = make_float3(0.0f, 0.0f, 1.0f);
+  float throughput = 1.0f;
 
   /* modify ray for depth of field */
   const float aperturesize = kernel_data.cam.aperturesize;
 
   if (aperturesize > 0.0f) {
     /* sample point on aperture */
-    const float2 lens_uv = camera_sample_aperture(&kernel_data.cam, rand_lens) * aperturesize;
+    const float2 sensor_uv = make_float2(Pcamera.x, Pcamera.y) *
+                             kernel_data.cam.aperture_catseye_inv_radius;
+    const float2 lens_uv =
+        camera_sample_aperture_catseye(&kernel_data.cam, rand_lens, sensor_uv, &throughput) *
+        aperturesize;
 
     /* compute point on plane of focus */
     const float3 Pfocus = D * kernel_data.cam.focaldistance;
@@ -233,7 +291,7 @@ ccl_device Spectrum camera_sample_orthographic(KernelGlobals kg,
   ray->tmin = 0.0f;
   ray->tmax = kernel_data.cam.cliplength;
 
-  return one_spectrum();
+  return make_spectrum(throughput);
 }
 
 /* Custom Camera */

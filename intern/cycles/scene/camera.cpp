@@ -76,6 +76,7 @@ NODE_DEFINE(Camera)
   SOCKET_TRANSFORM_ARRAY(motion, "Motion", array<Transform>());
 
   SOCKET_FLOAT(aperture_ratio, "Aperture Ratio", 1.0f);
+  SOCKET_FLOAT(aperture_catseye, "Aperture Cat's Eye", 0.0f);
 
   static NodeEnum type_enum;
   type_enum.insert("perspective", CAMERA_PERSPECTIVE);
@@ -465,6 +466,33 @@ void Camera::update(Scene *scene)
 
   /* anamorphic lens bokeh */
   kcam->inv_aperture_ratio = 1.0f / aperture_ratio;
+
+  /* optical vignetting (cat's eye bokeh) */
+  kcam->aperture_catseye = clamp(aperture_catseye, 0.0f, 1.0f);
+  kcam->aperture_catseye_inv_radius = 0.0f;
+  if (camera_type == CAMERA_PERSPECTIVE || camera_type == CAMERA_ORTHOGRAPHIC) {
+    const ProjectionTransform ndctocamera = rastertocamera * ndctoraster;
+    const float3 p0 = transform_perspective(&ndctocamera, make_float3(0.0f, 0.0f, 0.0f));
+    const float3 p1 = transform_perspective(&ndctocamera, make_float3(1.0f, 1.0f, 0.0f));
+    if (camera_type == CAMERA_PERSPECTIVE) {
+      if (fabsf(p0.z) > 1e-6f && fabsf(p1.z) > 1e-6f) {
+        const float2 t0 = make_float2(p0.x / p0.z, p0.y / p0.z);
+        const float2 t1 = make_float2(p1.x / p1.z, p1.y / p1.z);
+        const float corner_radius = 0.5f * len(t1 - t0);
+        if (corner_radius > 1e-6f) {
+          kcam->aperture_catseye_inv_radius = 1.0f / corner_radius;
+        }
+      }
+    }
+    else {
+      const float2 t0 = make_float2(p0.x, p0.y);
+      const float2 t1 = make_float2(p1.x, p1.y);
+      const float corner_radius = 0.5f * len(t1 - t0);
+      if (corner_radius > 1e-6f) {
+        kcam->aperture_catseye_inv_radius = 1.0f / corner_radius;
+      }
+    }
+  }
 
   /* panorama */
   kcam->panorama_type = panorama_type;

@@ -186,9 +186,10 @@ struct CameraDOFSettings {
   float aperture_fstop = 2.8f;
   float aperture_rotation = 0;
   float aperture_ratio = 1.0f;
+  float aperture_catseye = 0.0f;
   int aperture_blades = 0;
   eCamera_DOF_Flag flag = {};
-  char _pad[2] = {};
+  char _pad[6] = {};
 };
 
 struct Camera_Runtime {
