@@ -2270,7 +2270,6 @@ detect_leaks=0\"\n\
   )\n\
 endif()\n\
 "
-        DEPENDS blender
       )
 
       if(WITH_INSTALL_PORTABLE)
