@@ -1293,6 +1293,17 @@ struct KernelCamera {
   float rolling_shutter_duration;
 
   int motion_position;
+
+  /* Optical bokeh & custom aperture image CDF (Palier 2) */
+  float blade_curvature;
+  float swirl_amount;
+  float optical_vignetting;
+  float bokeh_rotation;
+
+  int bokeh_table_offset;
+  int bokeh_image_width;
+  int bokeh_image_height;
+  int bokeh_image_has_color;
 };
 static_assert_align(KernelCamera, 16);
 

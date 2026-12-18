@@ -181,13 +181,19 @@ struct CameraBGImage {
 struct CameraDOFSettings {
   /** Focal distance for depth of field. */
   struct Object *focus_object = nullptr;
+  /** Custom aperture / bokeh image texture (grayscale or RGB). */
+  struct Image *bokeh_image = nullptr;
   char focus_subtarget[64] = "";
   float focus_distance = 10.0f;
   float aperture_fstop = 2.8f;
   float aperture_rotation = 0;
   float aperture_ratio = 1.0f;
+  float aperture_blade_curvature = 0.0f;
   float catseye_amount = 0.0f;
   float edge_bias = 0.0f;
+  float swirl_amount = 0.0f;
+  float optical_vignetting = 0.0f;
+  float bokeh_rotation = 0.0f;
   int aperture_blades = 0;
   eCamera_DOF_Flag flag = {};
   char _pad[2] = {};

@@ -2,6 +2,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include <cmath>
+
 #include "scene/camera.h"
 #include "scene/bake.h"
 #include "scene/osl.h"
@@ -10,14 +12,18 @@
 #include "blender/sync.h"
 #include "blender/util.h"
 
+#include "util/color.h"
 #include "util/log.h"
 
 #include "BKE_action.hh"
 #include "BKE_camera.h"
+#include "BKE_image.hh"
 #include "BKE_scene.hh"
 #include "DEG_depsgraph_query.hh"
 #include "DNA_camera_types.h"
+#include "DNA_image_types.h"
 #include "DNA_light_types.h"
+#include "IMB_imbuf_types.hh"
 #include "RE_engine.h"
 
 CCL_NAMESPACE_BEGIN
@@ -74,6 +80,11 @@ class BlenderCamera {
   float aperture_ratio = 1.0f;
   float catseye_amount = 0.0f;
   float edge_bias = 0.0f;
+  float blade_curvature = 0.0f;
+  float swirl_amount = 0.0f;
+  float optical_vignetting = 0.0f;
+  float bokeh_rotation = 0.0f;
+  blender::Image *bokeh_image = nullptr;
 
   PanoramaType panorama_type = PANORAMA_EQUIRECTANGULAR;
   float fisheye_fov = M_PI_F;
@@ -291,6 +302,8 @@ static void blender_camera_from_object(BlenderCamera *bcam,
 
     bcam->lens = b_camera.lens;
 
+    bcam->optical_vignetting = b_camera.dof.optical_vignetting;
+
     if (b_camera.dof.flag & blender::CAM_DOF_ENABLED) {
       /* allow f/stop number to change aperture_size but still
        * give manual control over aperture radius */
@@ -310,6 +323,10 @@ static void blender_camera_from_object(BlenderCamera *bcam,
       bcam->aperture_ratio = b_camera.dof.aperture_ratio;
       bcam->catseye_amount = b_camera.dof.catseye_amount;
       bcam->edge_bias = b_camera.dof.edge_bias;
+      bcam->blade_curvature = b_camera.dof.aperture_blade_curvature;
+      bcam->swirl_amount = b_camera.dof.swirl_amount;
+      bcam->bokeh_rotation = b_camera.dof.bokeh_rotation;
+      bcam->bokeh_image = b_camera.dof.bokeh_image;
     }
     else {
       /* DOF is turned of for the camera. */
@@ -320,6 +337,10 @@ static void blender_camera_from_object(BlenderCamera *bcam,
       bcam->aperture_ratio = 1.0f;
       bcam->catseye_amount = 0.0f;
       bcam->edge_bias = 0.0f;
+      bcam->blade_curvature = 0.0f;
+      bcam->swirl_amount = 0.0f;
+      bcam->bokeh_rotation = 0.0f;
+      bcam->bokeh_image = nullptr;
     }
 
     if (is_viewport_stereo3d_active(b_render, b_v3d, b_rv3d)) {
@@ -579,6 +600,134 @@ class BlenderCameraParamQuery : public OSLCameraParamQuery {
   }
 };
 
+static void blender_camera_extract_bokeh_image(blender::Image *b_image,
+                                               int &r_width,
+                                               int &r_height,
+                                               array<float> &r_pixels)
+{
+  r_width = 0;
+  r_height = 0;
+  r_pixels.clear();
+
+  if (b_image == nullptr) {
+    return;
+  }
+
+  void *lock = nullptr;
+  blender::ImBuf *ibuf = blender::BKE_image_acquire_ibuf(b_image, nullptr, &lock);
+  if (ibuf == nullptr || ibuf->x <= 0 || ibuf->y <= 0) {
+    blender::BKE_image_release_ibuf(b_image, ibuf, lock);
+    return;
+  }
+
+  const int src_w = ibuf->x;
+  const int src_h = ibuf->y;
+  const float *fbuf = ibuf->float_data();
+  const uchar *bbuf = ibuf->byte_data();
+
+  if (fbuf == nullptr && bbuf == nullptr) {
+    blender::BKE_image_release_ibuf(b_image, ibuf, lock);
+    return;
+  }
+
+  constexpr int MAX_BOKEH_RES = 256;
+  const int dst_w = min(src_w, MAX_BOKEH_RES);
+  const int dst_h = min(src_h, MAX_BOKEH_RES);
+  const int channels = ibuf->channels;
+  const bool is_data = ibuf->colorspace_is_data();
+  const bool straight_alpha_float = (channels >= 4) &&
+                                    (b_image->alpha_mode == blender::IMA_ALPHA_STRAIGHT);
+  const bool apply_byte_alpha = (b_image->alpha_mode != blender::IMA_ALPHA_IGNORE);
+
+  r_pixels.resize(size_t(dst_w) * size_t(dst_h) * 3);
+
+  auto sanitize = [](const float v) -> float {
+    return (std::isfinite(v) && v > 0.0f) ? v : 0.0f;
+  };
+
+  for (int dy = 0; dy < dst_h; dy++) {
+    const int y0 = (dy * src_h) / dst_h;
+    const int y1 = min(src_h, max(y0 + 1, ((dy + 1) * src_h) / dst_h));
+
+    for (int dx = 0; dx < dst_w; dx++) {
+      const int x0 = (dx * src_w) / dst_w;
+      const int x1 = min(src_w, max(x0 + 1, ((dx + 1) * src_w) / dst_w));
+
+      double sum_r = 0.0;
+      double sum_g = 0.0;
+      double sum_b = 0.0;
+      int count = 0;
+
+      for (int sy = y0; sy < y1; sy++) {
+        for (int sx = x0; sx < x1; sx++) {
+          const size_t src_idx = size_t(sy) * size_t(src_w) + size_t(sx);
+          float r = 0.0f;
+          float g = 0.0f;
+          float b = 0.0f;
+
+          if (fbuf != nullptr) {
+            const float *p = fbuf + src_idx * size_t(max(channels, 1));
+            if (channels <= 1) {
+              const float v = sanitize(p[0]);
+              r = v;
+              g = v;
+              b = v;
+            }
+            else if (channels == 2) {
+              r = sanitize(p[0]);
+              g = sanitize(p[1]);
+              b = 0.0f;
+            }
+            else {
+              r = sanitize(p[0]);
+              g = sanitize(p[1]);
+              b = sanitize(p[2]);
+              if (straight_alpha_float) {
+                const float a = std::isfinite(p[3]) ? clamp(p[3], 0.0f, 1.0f) : 1.0f;
+                r *= a;
+                g *= a;
+                b *= a;
+              }
+            }
+          }
+          else {
+            const uchar *p = bbuf + src_idx * 4;
+            r = float(p[0]) * (1.0f / 255.0f);
+            g = float(p[1]) * (1.0f / 255.0f);
+            b = float(p[2]) * (1.0f / 255.0f);
+            if (!is_data) {
+              r = color_srgb_to_linear(r);
+              g = color_srgb_to_linear(g);
+              b = color_srgb_to_linear(b);
+            }
+            if (apply_byte_alpha) {
+              const float a = float(p[3]) * (1.0f / 255.0f);
+              r *= a;
+              g *= a;
+              b *= a;
+            }
+          }
+
+          sum_r += double(r);
+          sum_g += double(g);
+          sum_b += double(b);
+          count++;
+        }
+      }
+
+      const double inv_count = (count > 0) ? (1.0 / double(count)) : 0.0;
+      const size_t dst_base = (size_t(dy) * size_t(dst_w) + size_t(dx)) * 3;
+      r_pixels[dst_base + 0] = float(sum_r * inv_count);
+      r_pixels[dst_base + 1] = float(sum_g * inv_count);
+      r_pixels[dst_base + 2] = float(sum_b * inv_count);
+    }
+  }
+
+  r_width = dst_w;
+  r_height = dst_h;
+  blender::BKE_image_release_ibuf(b_image, ibuf, lock);
+}
+
 static void blender_camera_sync(Camera *cam,
                                 Scene *scene,
                                 BlenderCamera *bcam,
@@ -702,9 +851,24 @@ static void blender_camera_sync(Camera *cam,
   /* anamorphic lens bokeh */
   cam->set_aperture_ratio(bcam->aperture_ratio);
 
-  /* optical bokeh (cat's eye vignetting & spherical aberration edge bias) */
+  /* optical bokeh (cat's eye, edge bias, blade curvature, swirl, vignetting, image) */
   cam->set_catseye_amount(bcam->catseye_amount);
   cam->set_edge_bias(bcam->edge_bias);
+  cam->set_blade_curvature(bcam->blade_curvature);
+  cam->set_swirl_amount(bcam->swirl_amount);
+  cam->set_optical_vignetting(bcam->optical_vignetting);
+  cam->set_bokeh_rotation(bcam->bokeh_rotation);
+  if (scene != nullptr) {
+    int bokeh_w = 0;
+    int bokeh_h = 0;
+    array<float> bokeh_pixels;
+    if (bcam->bokeh_image != nullptr) {
+      blender_camera_extract_bokeh_image(bcam->bokeh_image, bokeh_w, bokeh_h, bokeh_pixels);
+    }
+    cam->set_bokeh_image_width(bokeh_w);
+    cam->set_bokeh_image_height(bokeh_h);
+    cam->set_bokeh_image_pixels(bokeh_pixels);
+  }
 
   /* perspective */
   cam->set_fov(2.0f * atanf((0.5f * sensor_size) / bcam->lens / aspectratio));

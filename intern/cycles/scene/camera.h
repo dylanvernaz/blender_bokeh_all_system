@@ -62,6 +62,7 @@ class Camera : public Node {
   NODE_SOCKET_API(MotionPosition, motion_position)
   NODE_SOCKET_API_ARRAY(array<float>, shutter_curve)
   size_t shutter_table_offset;
+  size_t bokeh_table_offset;
 
   /* ** Rolling shutter effect. ** */
   /* Defines rolling shutter effect type. */
@@ -113,9 +114,16 @@ class Camera : public Node {
   /* anamorphic lens bokeh */
   NODE_SOCKET_API(float, aperture_ratio)
 
-  /* optical bokeh (cat's eye vignetting & spherical aberration edge bias) */
+  /* optical bokeh (cat's eye, edge bias, blade curvature, swirl, vignetting, image) */
   NODE_SOCKET_API(float, catseye_amount)
   NODE_SOCKET_API(float, edge_bias)
+  NODE_SOCKET_API(float, blade_curvature)
+  NODE_SOCKET_API(float, swirl_amount)
+  NODE_SOCKET_API(float, optical_vignetting)
+  NODE_SOCKET_API(float, bokeh_rotation)
+  NODE_SOCKET_API(int, bokeh_image_width)
+  NODE_SOCKET_API(int, bokeh_image_height)
+  NODE_SOCKET_API_ARRAY(array<float>, bokeh_image_pixels)
 
   /* sensor */
   NODE_SOCKET_API(float, sensorwidth)
@@ -201,6 +209,7 @@ class Camera : public Node {
 
   /* update */
   bool need_device_update;
+  bool need_bokeh_table_update;
   bool need_flags_update;
   int previous_need_motion;
 

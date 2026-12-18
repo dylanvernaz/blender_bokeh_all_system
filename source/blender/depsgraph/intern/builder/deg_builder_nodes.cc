@@ -2110,6 +2110,9 @@ void DepsgraphNodeBuilder::build_camera(Camera *camera)
   if (camera->dof.focus_object != nullptr) {
     build_object(-1, camera->dof.focus_object, DEG_ID_LINKED_INDIRECTLY, false);
   }
+  if (camera->dof.bokeh_image != nullptr) {
+    build_image(camera->dof.bokeh_image);
+  }
 }
 
 void DepsgraphNodeBuilder::build_light(Light *lamp)

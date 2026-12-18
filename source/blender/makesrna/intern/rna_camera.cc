@@ -658,6 +658,14 @@ static void rna_def_camera_dof_settings_data(BlenderRNA *brna)
       .funcs(nullptr, "rna_CameraDOFSettings_aperture_blades_set")
       .update(NC_OBJECT | ND_DRAW, "rna_Camera_dof_update");
 
+  srna.add_float("aperture_blade_curvature", PROP_FACTOR)
+      .label("Blade Curvature")
+      .description(
+          "Curvature of polygonal aperture blades (0 produces straight edges, 1 produces a "
+          "circular aperture)")
+      .range(0.0f, 1.0f)
+      .update(NC_OBJECT | ND_DRAW, "rna_Camera_dof_update");
+
   srna.add_float("aperture_rotation", PROP_ANGLE)
       .label("Rotation")
       .description("Rotation of blades in aperture")
@@ -686,6 +694,39 @@ static void rna_def_camera_dof_settings_data(BlenderRNA *brna)
           "Aperture energy distribution bias: negative values give a smooth creamy center "
           "(apodization), positive values emphasize the outer rim (spherical aberration)")
       .range(-1.0f, 1.0f)
+      .update(NC_OBJECT | ND_DRAW, "rna_Camera_dof_update");
+
+  srna.add_float("swirl_amount", PROP_FACTOR)
+      .label("Swirl")
+      .description(
+          "Tangential Petzval astigmatism bokeh distortion increasing from the center toward the "
+          "edges of the frame")
+      .range(-1.0f, 1.0f)
+      .update(NC_OBJECT | ND_DRAW, "rna_Camera_dof_update");
+
+  srna.add_float("optical_vignetting", PROP_FACTOR)
+      .label("Optical Vignetting")
+      .description(
+          "Optical cos^4-like corner brightness falloff, independent of Depth of Field")
+      .range(0.0f, 1.0f)
+      .update(NC_OBJECT | ND_DRAW, "rna_Camera_dof_update");
+
+  srna.add_pointer("bokeh_image")
+      .struct_type("Image")
+      .sdna("bokeh_image")
+      .editable()
+      .id_refcount()
+      .overridable_library()
+      .label("Bokeh Image")
+      .description(
+          "Custom aperture image texture for depth of field bokeh (grayscale luminance for "
+          "importance sampling, RGB channels for colored aperture tint)")
+      .update(NC_OBJECT | ND_DRAW, "rna_Camera_dependency_update");
+
+  srna.add_float("bokeh_rotation", PROP_ANGLE)
+      .label("Bokeh Rotation")
+      .description("Rotation of the custom bokeh image aperture")
+      .range(-M_PI, M_PI)
       .update(NC_OBJECT | ND_DRAW, "rna_Camera_dof_update");
 
   RNA_define_lib_overridable(false);

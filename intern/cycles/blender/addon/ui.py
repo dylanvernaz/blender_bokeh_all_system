@@ -1261,18 +1261,38 @@ class CYCLES_CAMERA_PT_dof_aperture(CyclesButtonsPanel, Panel):
 
         cam = context.camera
         dof = cam.dof
-        layout.active = dof.use_dof
+        has_bokeh_image = dof.bokeh_image is not None
+
         flow = layout.grid_flow(row_major=True, columns=0, even_columns=True, even_rows=False, align=False)
 
         col = flow.column()
+        col.active = dof.use_dof
         col.prop(dof, "aperture_fstop")
-        col.prop(dof, "aperture_blades")
-        col.prop(dof, "aperture_rotation")
+
+        proc_col = col.column()
+        proc_col.active = dof.use_dof and not has_bokeh_image
+        proc_col.prop(dof, "aperture_blades")
+
+        blade_row = proc_col.row()
+        blade_row.active = dof.use_dof and not has_bokeh_image and dof.aperture_blades >= 3
+        blade_row.prop(dof, "aperture_blade_curvature", slider=True)
+
+        proc_col.prop(dof, "aperture_rotation")
+        proc_col.prop(dof, "edge_bias", slider=True)
+
         col.prop(dof, "aperture_ratio")
 
         col.separator()
         col.prop(dof, "catseye_amount", slider=True)
-        col.prop(dof, "edge_bias", slider=True)
+        col.prop(dof, "swirl_amount", slider=True)
+
+        col.separator()
+        col.template_ID(dof, "bokeh_image", open="image.open", live_icon=True, text="Bokeh Image")
+        if has_bokeh_image:
+            col.prop(dof, "bokeh_rotation")
+
+        layout.separator()
+        layout.prop(dof, "optical_vignetting", slider=True)
 
 
 class CYCLES_CAMERA_PT_lens_custom_parameters(CyclesButtonsPanel, Panel):

@@ -3076,6 +3076,12 @@ void DepsgraphRelationBuilder::build_camera(Camera *camera)
       add_relation(target_key, camera_parameters_key, "Camera DOF subtarget");
     }
   }
+  if (camera->dof.bokeh_image != nullptr) {
+    build_image(camera->dof.bokeh_image);
+    ComponentKey camera_parameters_key(&camera->id, NodeType::PARAMETERS);
+    ComponentKey image_key(&camera->dof.bokeh_image->id, NodeType::GENERIC_DATABLOCK);
+    add_relation(image_key, camera_parameters_key, "Camera DOF Bokeh Image");
+  }
 }
 
 /* Lights */

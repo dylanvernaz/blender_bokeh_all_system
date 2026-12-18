@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include <algorithm>
+#include <cmath>
 
 #include "scene/camera.h"
 #include "scene/mesh.h"
@@ -44,6 +45,137 @@ static float shutter_curve_eval(float x, array<float> &shutter_curve)
   return shutter_curve[shutter_curve.size() - 1];
 }
 
+static bool build_bokeh_cdf_table(const int width,
+                                  const int height,
+                                  const array<float> &pixels,
+                                  vector<float> &out_table,
+                                  int &r_has_color)
+{
+  if (width <= 0 || height <= 0) {
+    return false;
+  }
+  const size_t num_texels = size_t(width) * size_t(height);
+  if (pixels.size() != num_texels * 3) {
+    return false;
+  }
+
+  vector<double> row_sums(height, 0.0);
+  double total_y = 0.0;
+  double total_r = 0.0;
+  double total_g = 0.0;
+  double total_b = 0.0;
+  bool has_color = false;
+
+  for (int y = 0; y < height; y++) {
+    double row_sum = 0.0;
+    for (int x = 0; x < width; x++) {
+      const size_t base = (size_t(y) * size_t(width) + size_t(x)) * 3;
+      const float r_raw = pixels[base + 0];
+      const float g_raw = pixels[base + 1];
+      const float b_raw = pixels[base + 2];
+      const float r = (std::isfinite(r_raw) && r_raw > 0.0f) ? r_raw : 0.0f;
+      const float g = (std::isfinite(g_raw) && g_raw > 0.0f) ? g_raw : 0.0f;
+      const float b = (std::isfinite(b_raw) && b_raw > 0.0f) ? b_raw : 0.0f;
+      const float lum = (r + g + b) * (1.0f / 3.0f);
+
+      row_sum += double(lum);
+      total_r += double(r);
+      total_g += double(g);
+      total_b += double(b);
+
+      if (lum > 1e-6f) {
+        const float max_diff = max(fabsf(r - g), max(fabsf(g - b), fabsf(r - b)));
+        if (max_diff > 1e-3f * lum) {
+          has_color = true;
+        }
+      }
+    }
+    row_sums[y] = row_sum;
+    total_y += row_sum;
+  }
+
+  if (total_y <= 1e-12) {
+    return false;
+  }
+
+  const size_t marginal_size = size_t(height) + 1;
+  const size_t cond_size = size_t(height) * (size_t(width) + 1);
+  const size_t color_size = has_color ? (num_texels * 3) : 0;
+  out_table.resize(marginal_size + cond_size + color_size);
+
+  /* 1. Marginal CDF over rows [0..height]. */
+  out_table[0] = 0.0f;
+  double cum_row = 0.0;
+  for (int y = 0; y < height; y++) {
+    cum_row += row_sums[y];
+    float cdf_val = float(cum_row / total_y);
+    cdf_val = max(out_table[y], min(cdf_val, 1.0f));
+    out_table[y + 1] = cdf_val;
+  }
+  out_table[height] = 1.0f;
+
+  /* 2. Conditional CDF over columns per row [0..width]. */
+  for (int y = 0; y < height; y++) {
+    float *cond = out_table.data() + marginal_size + size_t(y) * (size_t(width) + 1);
+    cond[0] = 0.0f;
+    const double row_sum = row_sums[y];
+    if (row_sum > 1e-12) {
+      double cum_col = 0.0;
+      for (int x = 0; x < width; x++) {
+        const size_t base = (size_t(y) * size_t(width) + size_t(x)) * 3;
+        const float r_raw = pixels[base + 0];
+        const float g_raw = pixels[base + 1];
+        const float b_raw = pixels[base + 2];
+        const float r = (std::isfinite(r_raw) && r_raw > 0.0f) ? r_raw : 0.0f;
+        const float g = (std::isfinite(g_raw) && g_raw > 0.0f) ? g_raw : 0.0f;
+        const float b = (std::isfinite(b_raw) && b_raw > 0.0f) ? b_raw : 0.0f;
+        const float lum = (r + g + b) * (1.0f / 3.0f);
+        cum_col += double(lum);
+        float cdf_val = float(cum_col / row_sum);
+        cdf_val = max(cond[x], min(cdf_val, 1.0f));
+        cond[x + 1] = cdf_val;
+      }
+    }
+    else {
+      for (int x = 0; x < width; x++) {
+        cond[x + 1] = float(x + 1) / float(width);
+      }
+    }
+    cond[width] = 1.0f;
+  }
+
+  /* 3. Normalized RGB tint per texel (stored only when chroma variation is present). */
+  if (has_color) {
+    const double max_channel_sum = max(total_r, max(total_g, total_b));
+    const float color_scale = (max_channel_sum > 1e-12) ? float(total_y / max_channel_sum) : 1.0f;
+    float *color_dst = out_table.data() + marginal_size + cond_size;
+    for (size_t i = 0; i < num_texels; i++) {
+      const size_t base = i * 3;
+      const float r_raw = pixels[base + 0];
+      const float g_raw = pixels[base + 1];
+      const float b_raw = pixels[base + 2];
+      const float r = (std::isfinite(r_raw) && r_raw > 0.0f) ? r_raw : 0.0f;
+      const float g = (std::isfinite(g_raw) && g_raw > 0.0f) ? g_raw : 0.0f;
+      const float b = (std::isfinite(b_raw) && b_raw > 0.0f) ? b_raw : 0.0f;
+      const float lum = (r + g + b) * (1.0f / 3.0f);
+      if (lum > 1e-12f) {
+        const float inv_lum = color_scale / lum;
+        color_dst[base + 0] = r * inv_lum;
+        color_dst[base + 1] = g * inv_lum;
+        color_dst[base + 2] = b * inv_lum;
+      }
+      else {
+        color_dst[base + 0] = 1.0f;
+        color_dst[base + 1] = 1.0f;
+        color_dst[base + 2] = 1.0f;
+      }
+    }
+  }
+
+  r_has_color = has_color ? 1 : 0;
+  return true;
+}
+
 NODE_DEFINE(Camera)
 {
   NodeType *type = NodeType::add("camera", create);
@@ -78,6 +210,13 @@ NODE_DEFINE(Camera)
   SOCKET_FLOAT(aperture_ratio, "Aperture Ratio", 1.0f);
   SOCKET_FLOAT(catseye_amount, "Cat's Eye Amount", 0.0f);
   SOCKET_FLOAT(edge_bias, "Edge Bias", 0.0f);
+  SOCKET_FLOAT(blade_curvature, "Blade Curvature", 0.0f);
+  SOCKET_FLOAT(swirl_amount, "Swirl Amount", 0.0f);
+  SOCKET_FLOAT(optical_vignetting, "Optical Vignetting", 0.0f);
+  SOCKET_FLOAT(bokeh_rotation, "Bokeh Rotation", 0.0f);
+  SOCKET_INT(bokeh_image_width, "Bokeh Image Width", 0);
+  SOCKET_INT(bokeh_image_height, "Bokeh Image Height", 0);
+  SOCKET_FLOAT_ARRAY(bokeh_image_pixels, "Bokeh Image Pixels", array<float>());
 
   static NodeEnum type_enum;
   type_enum.insert("perspective", CAMERA_PERSPECTIVE);
@@ -179,6 +318,7 @@ NODE_DEFINE(Camera)
 Camera::Camera() : Node(get_node_type())
 {
   shutter_table_offset = TABLE_OFFSET_INVALID;
+  bokeh_table_offset = TABLE_OFFSET_INVALID;
 
   use_perspective_motion = false;
 
@@ -202,10 +342,12 @@ Camera::Camera() : Node(get_node_type())
   dy = zero_float3();
 
   need_device_update = true;
+  need_bokeh_table_update = true;
   need_flags_update = true;
   previous_need_motion = -1;
 
   memset((void *)&kernel_camera, 0, sizeof(kernel_camera));
+  kernel_camera.bokeh_table_offset = (int)TABLE_OFFSET_INVALID;
 }
 
 Camera::~Camera() = default;
@@ -468,10 +610,19 @@ void Camera::update(Scene *scene)
   /* anamorphic lens bokeh */
   kcam->inv_aperture_ratio = 1.0f / aperture_ratio;
 
-  /* optical bokeh (cat's eye vignetting & spherical aberration edge bias) */
+  /* optical bokeh (cat's eye, edge bias, blade curvature, swirl, vignetting, image) */
   kcam->catseye_amount = clamp(catseye_amount, 0.0f, 1.0f);
   kcam->catseye_inv_radius = 0.0f;
   kcam->edge_bias = clamp(edge_bias, -1.0f, 1.0f);
+  kcam->blade_curvature = clamp(blade_curvature, 0.0f, 1.0f);
+  kcam->swirl_amount = clamp(swirl_amount, -1.0f, 1.0f);
+  kcam->optical_vignetting = clamp(optical_vignetting, 0.0f, 1.0f);
+  kcam->bokeh_rotation = bokeh_rotation;
+  if (bokeh_image_width_is_modified() || bokeh_image_height_is_modified() ||
+      bokeh_image_pixels_is_modified())
+  {
+    need_bokeh_table_update = true;
+  }
   if (camera_type == CAMERA_PERSPECTIVE || camera_type == CAMERA_ORTHOGRAPHIC) {
     const ProjectionTransform ndctocamera = rastertocamera * ndctoraster;
     const float3 p0 = transform_perspective(&ndctocamera, make_float3(0.0f, 0.0f, 0.0f));
@@ -614,6 +765,28 @@ void Camera::device_update(Device * /*device*/, DeviceScene *dscene, Scene *scen
     kernel_camera.shutter_table_offset = (int)shutter_table_offset;
   }
 
+  if (need_bokeh_table_update) {
+    scene->lookup_tables->remove_table(&bokeh_table_offset);
+    kernel_camera.bokeh_table_offset = (int)TABLE_OFFSET_INVALID;
+    kernel_camera.bokeh_image_width = 0;
+    kernel_camera.bokeh_image_height = 0;
+    kernel_camera.bokeh_image_has_color = 0;
+
+    vector<float> bokeh_table;
+    int has_color = 0;
+    if (build_bokeh_cdf_table(
+            bokeh_image_width, bokeh_image_height, bokeh_image_pixels, bokeh_table, has_color))
+    {
+      bokeh_table_offset = scene->lookup_tables->add_table(dscene, bokeh_table);
+      kernel_camera.bokeh_table_offset = (int)bokeh_table_offset;
+      kernel_camera.bokeh_image_width = bokeh_image_width;
+      kernel_camera.bokeh_image_height = bokeh_image_height;
+      kernel_camera.bokeh_image_has_color = has_color;
+    }
+
+    need_bokeh_table_update = false;
+  }
+
   dscene->data.cam = kernel_camera;
 
   const size_t num_motion_steps = kernel_camera_motion.size();
@@ -678,6 +851,8 @@ void Camera::device_update_volume(Device * /*device*/, DeviceScene *dscene, Scen
 void Camera::device_free(Device * /*device*/, DeviceScene *dscene, Scene *scene)
 {
   scene->lookup_tables->remove_table(&shutter_table_offset);
+  scene->lookup_tables->remove_table(&bokeh_table_offset);
+  need_bokeh_table_update = true;
   dscene->camera_motion.free();
 }
 
@@ -717,8 +892,13 @@ BoundBox Camera::viewplane_bounds_get()
    * checks we need in a more clear and smart fashion? */
   BoundBox bounds = BoundBox::empty;
 
-  const float max_aperture_size = aperture_ratio < 1.0f ? aperturesize / aperture_ratio :
-                                                          aperturesize;
+  float max_aperture_size = aperture_ratio < 1.0f ? aperturesize / aperture_ratio : aperturesize;
+  if (bokeh_image_width > 0 && bokeh_image_height > 0 && !bokeh_image_pixels.empty()) {
+    max_aperture_size *= 1.42f;
+  }
+  if (swirl_amount != 0.0f) {
+    max_aperture_size *= expf(1.3f * fabsf(swirl_amount));
+  }
 
   if (camera_type == CAMERA_PANORAMA || camera_type == CAMERA_CUSTOM) {
     const float extend = max_aperture_size + nearclip;
